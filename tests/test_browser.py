@@ -22,6 +22,9 @@ class Handler(BaseHTTPRequestHandler):
             "/js": (200, "text/html", f"""<title>JS</title><article id=x></article><script>
                 document.getElementById("x").innerHTML = "<h1>Made by script</h1>{PROSE}"</script>"""),
             "/data": (200, "application/json", "{}"),
+            "/shadow": (200, "text/html", f"""<title>S</title><article><h1>Shadow</h1>{PROSE}<x-code>slotted</x-code>
+                </article><script>document.querySelector("x-code").attachShadow({{mode: "open"}}).innerHTML =
+                "<pre><code>hidden = 1\\nprint(hidden)</code></pre><p><slot></slot></p>"</script>"""),
             "/leak": (200, "text/html", f"""<title>Leak</title><p id=r>waiting</p><script>
                 fetch("http://" + location.search.slice(1) + "/internal", {{mode: "no-cors"}})
                   .finally(() => document.getElementById("r").textContent = "done")</script>"""),
@@ -125,3 +128,8 @@ def test_server_explains_errors():
 def test_near_empty_page_gets_a_warning(site):
     page = asyncio.run(with_session(lambda _ip: True, lambda s: s.visit(site + "/leak")))
     assert any("Very little text" in note for note in page.notes)
+
+
+def test_shadow_dom_content_is_read(site):
+    page = asyncio.run(with_session(lambda _ip: True, lambda s: s.visit(site + "/shadow")))
+    assert "hidden = 1\nprint(hidden)" in page.text and "slotted" in page.text

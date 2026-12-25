@@ -73,6 +73,7 @@ Other MCP clients can start the server over stdio with the same `uv run` command
 1. Headless Chromium opens the page, so content made by JavaScript is included.
 2. [trafilatura](https://github.com/adbar/trafilatura) extracts the article as Markdown, with extra fixes for SVG images, equations, layout tables and linked code.
 3. A loss check compares the Markdown with the original page and lists what seems to be missing.
+4. If most of the text, headings or code was lost, the whole page is converted instead. If less than 80% of the text was captured, the result says `INCOMPLETE`.
 
 ## Safety
 

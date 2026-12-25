@@ -29,6 +29,7 @@ def parse(page):
         link.drop_tree()
     join_custom_article(tree)
     expose_wiki_math(tree)
+    show_hidden_math(tree)
     return tree
 
 
@@ -55,6 +56,15 @@ def expose_wiki_math(tree):
             math.set("alttext", json.loads(math.get("data-mw"))["body"]["extsrc"].strip())
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
+
+
+def show_hidden_math(tree):
+    # rendered Wikipedia pages hide the formula source and show a drawn copy instead
+    for span in tree.find_class("mwe-math-mathml-a11y"):
+        span.attrib.pop("style", None)
+    for picture in tree.find_class("mwe-math-fallback-image-inline") + tree.find_class("mwe-math-fallback-image-display"):
+        if picture.getparent() is not None:
+            picture.drop_tree()
 
 
 def squash(text):
@@ -145,6 +155,57 @@ def article_root(body, blocks, flags):
         root = child
         child = next((c for c in root if total and weight.get(c, 0) >= ROOT_SHARE * total), None)
     return root
+
+
+def content_area(tree):
+    main = tree.xpath("//main | //*[@role='main']")
+    body = tree.find("body") if tree.tag == "html" else tree
+    if len(main) == 1 and len(main[0].text_content()) > len(body.text_content()) / 2:
+        return main[0]
+    return body if body is not None else tree
+
+
+def is_side_content(el):
+    for node in (el, *el.iterancestors()):
+        names = f"{node.get('id') or ''} {node.get('class') or ''}".lower()
+        if node.tag in ("aside", "header") or "comment" in names:
+            return True
+    return False
+
+
+def main_blocks(page):
+    return [(el, text) for el, text in text_blocks(content_area(parse(page))) if not is_side_content(el)]
+
+
+def prose_coverage(page, markdown):
+    """Share of the page's long text blocks that made it into the markdown."""
+    blocks = [(el, text) for el, text in main_blocks(page) if len(text) >= 80]
+    total = sum(len(text) for _, text in blocks)
+    if not total:
+        return 1.0
+    flags = present_flags(blocks, markdown)
+    return sum(len(text) for (_, text), present in zip(blocks, flags) if present) / total
+
+
+def structure_coverage(page, markdown):
+    """Share of the page's headings and code blocks that are still headings and code blocks."""
+    wanted = {"heading": [], "code block": []}
+    for el, text in main_blocks(page):
+        if (kind := kind_of(el)) in wanted:
+            wanted[kind].append(squash(text))
+    if not any(wanted.values()):
+        return 1.0
+
+    fence = r"^[ ]*```[^\n]*\n(.*?)^[ ]*```"
+    code = squash("".join(re.findall(fence, markdown, flags=re.M | re.S)))
+    lines = re.sub(fence, "", markdown, flags=re.M | re.S).splitlines()
+    titles = squash("".join(re.sub(r"\]\([^)]*\)", "]", line) for line in lines if line.startswith("#")))
+    shares = [
+        sum(text in found for text in texts) / len(texts)
+        for texts, found in ((wanted["heading"], titles), (wanted["code block"], code))
+        if texts
+    ]
+    return min(shares)
 
 
 def missing_images(root, markdown, url):

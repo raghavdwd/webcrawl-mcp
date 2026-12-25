@@ -7,7 +7,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 from protego import Protego
 
-from .convert import to_markdown
+from .convert import convert
 from .netguard import BlockedAddress, GuardProxy, is_public, resolve
 from .report import without_metadata
 from .urls import normalize, origin
@@ -17,14 +17,33 @@ LOAD_TIMEOUT_MS = 20_000
 SETTLE_TIMEOUT_MS = 5_000
 ROBOTS_TIMEOUT_MS = 10_000
 MIN_WORDS = 50
+GOOD_COVERAGE = 0.8
 SKIPPED_RESOURCES = {"image", "media", "font"}
 
-READ_PAGE = """() => ({
-  title: document.title,
-  text: document.body ? document.body.innerText : "",
-  links: [...document.querySelectorAll("a[href]")].map(a => a.href).filter(h => typeof h === "string"),
-  canvases: [...document.querySelectorAll("canvas")].filter(c => c.clientWidth >= 100 && c.clientHeight >= 50).length,
-})"""
+READ_PAGE = """() => {
+  const seen = {
+    title: document.title,
+    text: document.body ? document.body.innerText : "",
+    links: [...document.querySelectorAll("a[href]")].map(a => a.href).filter(h => typeof h === "string"),
+    canvases: [...document.querySelectorAll("canvas")].filter(c => c.clientWidth >= 100 && c.clientHeight >= 50).length,
+  };
+  // web components keep content in shadow roots, which normal HTML export leaves out
+  const flatten = root => {
+    for (const host of [...root.querySelectorAll("*")].reverse()) {
+      if (!host.shadowRoot) continue;
+      flatten(host.shadowRoot);
+      const copy = document.createElement("div");
+      copy.append(...[...host.shadowRoot.childNodes].map(n => n.cloneNode(true)));
+      const slots = [...host.shadowRoot.querySelectorAll("slot")];
+      [...copy.querySelectorAll("slot")].forEach((slot, i) =>
+        slot.replaceWith(...slots[i].assignedNodes({flatten: true}).map(n => n.cloneNode(true))));
+      host.replaceChildren(copy);
+    }
+  };
+  flatten(document);
+  seen.html = document.documentElement.outerHTML;
+  return seen;
+}"""
 
 
 @dataclass
@@ -134,19 +153,18 @@ class Session:
             except PlaywrightError:
                 pass
             seen = await tab.evaluate(READ_PAGE)
-            html = await tab.content()
         finally:
             await tab.close()
 
         result.title = seen["title"].strip()
         result.links = seen["links"]
-        await self.fill_text(result, html, seen)
+        await self.fill_text(result, seen)
 
-    async def fill_text(self, result, html, seen):
+    async def fill_text(self, result, seen):
         try:
-            markdown, missing = await asyncio.to_thread(to_markdown, html, result.final_url)
+            markdown, missing, kept = await asyncio.to_thread(convert, seen["html"], result.final_url)
         except Exception as e:
-            markdown, missing = None, []
+            markdown, missing, kept = None, [], 1.0
             result.notes.append(f"Markdown conversion failed: {short_error(e)}")
 
         visible = seen["text"].strip()
@@ -155,6 +173,8 @@ class Session:
             result.notes.append("No clear article found, so this is the page's plain visible text.")
         else:
             result.text = markdown
+            if kept < GOOD_COVERAGE:
+                result.notes.append(f"INCOMPLETE: only about {kept:.0%} of this page's text was captured.")
             result.missing = [f"[{item.kind}] {item.detail}" for item in missing]
         if seen["canvases"]:
             result.notes.append(f"{seen['canvases']} canvas drawing(s) on this page can't be read as text.")

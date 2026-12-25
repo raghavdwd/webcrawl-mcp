@@ -1,11 +1,14 @@
 import re
 
 import trafilatura
+from lxml import html
+from markdownify import markdownify
 
-from .losscheck import find_missing, parse
+from .losscheck import BLOCKS, SKIP, content_area, find_missing, parse, prose_coverage, structure_coverage
 
 LAYOUT_CELL_CHARS = 3000
 SVG_MARK = "#keep.png"
+LOW_COVERAGE = 0.5
 
 
 def mark_svgs(tree):
@@ -33,6 +36,50 @@ def collapse_blank_lines(markdown):
     return "".join(parts)
 
 
+def rebuild_code_blocks(tree):
+    # highlighters often make each line an element, with no newline characters in between
+    for pre in tree.iter("pre"):
+        text = pre.text_content()
+        lines = pre.find_class("line")
+        if "\n" not in text.strip() and len(lines) > 1:
+            text = "\n".join(line.text_content() for line in lines)
+        for child in list(pre):
+            pre.remove(child)
+        pre.text = None
+        code = html.Element("code")
+        code.text = text
+        pre.append(code)
+
+
+def simplify_links(tree):
+    for link in tree.xpath("//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]//a[starts-with(@href, '#')]"):
+        link.drop_tag()
+    # trafilatura loses the address when a link's text is wrapped in another element
+    for link in tree.xpath("//a[@href]"):
+        inner = list(link.iterdescendants())
+        if inner and all(el.tag in ("span", "svg") or any(a.tag == "svg" for a in el.iterancestors()) for el in inner):
+            text = " ".join("".join(link.xpath(".//text()[not(ancestor::svg)]")).split())
+            if text:
+                for child in list(link):
+                    link.remove(child)
+                link.text = text
+
+
+def restore_paragraphs(tree):
+    for span in tree.xpath("//span[@data-as='p']"):
+        span.tag = "p"
+
+
+def keep_formulas_together(tree):
+    # a formula written straight into a <div> gets cut apart at its superscripts
+    for div in tree.xpath("//div[.//sup or .//sub]"):
+        if any(el.tag in BLOCKS for el in div.iterdescendants()):
+            continue
+        div.tag = "p"
+        for span in list(div.iterdescendants("span")):
+            span.drop_tag()
+
+
 def drop_empty_anchors(tree):
     # icon-only permalinks in headings make short sections look like menus
     for a in tree.xpath("//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]//a"):
@@ -57,6 +104,10 @@ def extract(page, url, favor_recall):
     drop_empty_anchors(tree)
     unwrap_linked_code(tree)
     unwrap_objects(tree)
+    rebuild_code_blocks(tree)
+    simplify_links(tree)
+    restore_paragraphs(tree)
+    keep_formulas_together(tree)
     unwrap_layout_tables(tree)
     mark_svgs(tree)
     markdown = trafilatura.extract(
@@ -73,6 +124,39 @@ def extract(page, url, favor_recall):
     )
     return collapse_blank_lines(markdown.replace(SVG_MARK, "")) if markdown else None
 
+
+
+def convert_whole_page(page, url):
+    tree = parse(page)
+    rebuild_code_blocks(tree)
+    simplify_links(tree)
+    tree.make_links_absolute(url, handle_failures="ignore")
+    area = content_area(tree)
+    for math in list(area.iter("math")):
+        if math.get("alttext"):
+            math.tag = "span"
+            for child in list(math):
+                math.remove(child)
+            math.text = f"${math.get('alttext')}$"
+    for el in [el for el in area.iter() if el.tag in SKIP]:
+        if el.getparent() is not None:
+            el.drop_tree()
+    markdown = markdownify(html.tostring(area, encoding="unicode"), heading_style="ATX", bullets="-")
+    return collapse_blank_lines(markdown).strip()
+
+
+def convert(page, url):
+    """Return the markdown, what seems to be missing, and the share of the page's prose kept."""
+    markdown, missing = to_markdown(page, url)
+    kept = prose_coverage(page, markdown or "")
+    structure = structure_coverage(page, markdown or "")
+    if min(kept, structure) < LOW_COVERAGE:
+        whole = convert_whole_page(page, url)
+        whole_kept = prose_coverage(page, whole)
+        if whole_kept + structure_coverage(page, whole) > kept + structure:
+            front = markdown.partition("\n---\n")[0] + "\n---\n" if (markdown or "").startswith("---\n") else ""
+            return front + whole, find_missing(page, whole, url), whole_kept
+    return markdown, missing, kept
 
 
 def lost_chars(missing):
