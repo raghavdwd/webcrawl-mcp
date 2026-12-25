@@ -3,6 +3,8 @@ name = "webcrawl-mcp"
 version = "0.1.0"
 description = "MCP server that lets AI agents explore websites and read pages in full"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "lxml>=6.2.1",

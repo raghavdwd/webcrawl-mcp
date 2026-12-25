@@ -94,3 +94,7 @@ Other MCP clients can start the server over stdio with the same `uv run` command
 ```bash
 uv run pytest
 ```
+
+## License
+
+[MIT](LICENSE)
