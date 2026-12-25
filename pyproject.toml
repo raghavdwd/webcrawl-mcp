@@ -1,0 +1,26 @@
+[project]
+name = "webcrawl-mcp"
+version = "0.1.0"
+description = "MCP server that lets AI agents explore websites and read pages in full"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "lxml>=6.2.1",
+    "mcp>=2.4.1",
+    "playwright>=1.66.1",
+    "protego>=0.7.0",
+    "pydantic>=2.14.4",
+    "trafilatura>=2.4.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[project.scripts]
+webcrawl-mcp = "webcrawl_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
