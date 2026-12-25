@@ -5,13 +5,46 @@ from urllib.parse import urljoin
 
 from lxml import html
 
-SKIP = {"math", "script", "style", "noscript", "template", "svg", "nav", "footer", "form", "button", "iframe"}
+SKIP = {
+    "math",
+    "script",
+    "style",
+    "noscript",
+    "template",
+    "svg",
+    "nav",
+    "footer",
+    "form",
+    "button",
+    "iframe",
+}
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 KINDS = {"li": "list item", "td": "table cell", "th": "table cell", "pre": "code block"}
 BLOCKS = {
-    "p", "div", "section", "article", "main", "aside", "header", "blockquote", "figure", "figcaption",
-    "ul", "ol", "dl", "dt", "dd", "table", "thead", "tbody", "tr", "body", "details", "summary",
-    *HEADINGS, *KINDS,
+    "p",
+    "div",
+    "section",
+    "article",
+    "main",
+    "aside",
+    "header",
+    "blockquote",
+    "figure",
+    "figcaption",
+    "ul",
+    "ol",
+    "dl",
+    "dt",
+    "dd",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "body",
+    "details",
+    "summary",
+    *HEADINGS,
+    *KINDS,
 }
 SHORT = 20
 ROOT_SHARE = 0.97
@@ -53,7 +86,9 @@ def expose_wiki_math(tree):
         if math.get("alttext") or not math.get("data-mw"):
             continue
         try:
-            math.set("alttext", json.loads(math.get("data-mw"))["body"]["extsrc"].strip())
+            math.set(
+                "alttext", json.loads(math.get("data-mw"))["body"]["extsrc"].strip()
+            )
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
 
@@ -62,7 +97,9 @@ def show_hidden_math(tree):
     # rendered Wikipedia pages hide the formula source and show a drawn copy instead
     for span in tree.find_class("mwe-math-mathml-a11y"):
         span.attrib.pop("style", None)
-    for picture in tree.find_class("mwe-math-fallback-image-inline") + tree.find_class("mwe-math-fallback-image-display"):
+    for picture in tree.find_class("mwe-math-fallback-image-inline") + tree.find_class(
+        "mwe-math-fallback-image-display"
+    ):
         if picture.getparent() is not None:
             picture.drop_tree()
 
@@ -73,7 +110,11 @@ def squash(text):
 
 def is_hidden(el):
     style = (el.get("style") or "").replace(" ", "").lower()
-    return el.get("hidden") is not None or el.get("aria-hidden") == "true" or "display:none" in style
+    return (
+        el.get("hidden") is not None
+        or el.get("aria-hidden") == "true"
+        or "display:none" in style
+    )
 
 
 def text_blocks(root):
@@ -118,7 +159,12 @@ def markdown_texts(markdown):
     plain = re.sub(r"^\s*\d+\.\s", "", plain, flags=re.M)
     # the untouched version covers code, which the cleanup above can damage
     lines = {squash(line) for line in plain.splitlines()}
-    lines |= {squash(code) for code in re.findall(r"^[ ]*```\S*\n(.*?)^[ ]*```", markdown, flags=re.M | re.S)}
+    lines |= {
+        squash(code)
+        for code in re.findall(
+            r"^[ ]*```\S*\n(.*?)^[ ]*```", markdown, flags=re.M | re.S
+        )
+    }
     no_math = re.sub(r"\$\$?[^$\n]+\$\$?", "", plain)
     return (squash(plain), squash(markdown), squash(no_math)), lines
 
@@ -153,7 +199,9 @@ def article_root(body, blocks, flags):
     root, child = body, body
     while child is not None:
         root = child
-        child = next((c for c in root if total and weight.get(c, 0) >= ROOT_SHARE * total), None)
+        child = next(
+            (c for c in root if total and weight.get(c, 0) >= ROOT_SHARE * total), None
+        )
     return root
 
 
@@ -174,7 +222,11 @@ def is_side_content(el):
 
 
 def main_blocks(page):
-    return [(el, text) for el, text in text_blocks(content_area(parse(page))) if not is_side_content(el)]
+    return [
+        (el, text)
+        for el, text in text_blocks(content_area(parse(page)))
+        if not is_side_content(el)
+    ]
 
 
 def prose_coverage(page, markdown):
@@ -184,7 +236,9 @@ def prose_coverage(page, markdown):
     if not total:
         return 1.0
     flags = present_flags(blocks, markdown)
-    return sum(len(text) for (_, text), present in zip(blocks, flags) if present) / total
+    return (
+        sum(len(text) for (_, text), present in zip(blocks, flags) if present) / total
+    )
 
 
 def structure_coverage(page, markdown):
@@ -199,7 +253,11 @@ def structure_coverage(page, markdown):
     fence = r"^[ ]*```[^\n]*\n(.*?)^[ ]*```"
     code = squash("".join(re.findall(fence, markdown, flags=re.M | re.S)))
     lines = re.sub(fence, "", markdown, flags=re.M | re.S).splitlines()
-    titles = squash("".join(re.sub(r"\]\([^)]*\)", "]", line) for line in lines if line.startswith("#")))
+    titles = squash(
+        "".join(
+            re.sub(r"\]\([^)]*\)", "]", line) for line in lines if line.startswith("#")
+        )
+    )
     shares = [
         sum(text in found for text in texts) / len(texts)
         for texts, found in ((wanted["heading"], titles), (wanted["code block"], code))
@@ -210,14 +268,28 @@ def structure_coverage(page, markdown):
 
 def missing_images(root, markdown, url):
     for img in root.iter("img"):
-        if is_hidden(img) or any(a.tag in SKIP or is_hidden(a) for a in img.iterancestors()):
+        if is_hidden(img) or any(
+            a.tag in SKIP or is_hidden(a) for a in img.iterancestors()
+        ):
             continue
         sizes = [img.get(k, "") for k in ("width", "height")]
         if any(s.isdigit() and int(s) <= 32 for s in sizes):
             continue
-        sources = [v.strip() for k, v in img.items() if k in ("src", "data-src", "data-original") and v.strip()]
-        sources += [part.split()[0] for part in re.split(r",\s+", img.get("srcset") or "") if part.strip()]
-        links = [urljoin(url, s) for s in sources if not s.startswith("data:") and "placeholder" not in s]
+        sources = [
+            v.strip()
+            for k, v in img.items()
+            if k in ("src", "data-src", "data-original") and v.strip()
+        ]
+        sources += [
+            part.split()[0]
+            for part in re.split(r",\s+", img.get("srcset") or "")
+            if part.strip()
+        ]
+        links = [
+            urljoin(url, s)
+            for s in sources
+            if not s.startswith("data:") and "placeholder" not in s
+        ]
         if links and not any(link in markdown for link in links):
             yield Missing("image", f"{img.get('alt') or 'no description'}: {links[0]}")
 
@@ -258,4 +330,12 @@ def find_missing(page, markdown, url):
         for (el, text), present in zip(blocks, flags)
         if not present and el in inside
     ]
-    return list(dict.fromkeys([*missing, *missing_images(root, markdown, url), *missing_equations(root, markdown)]))
+    return list(
+        dict.fromkeys(
+            [
+                *missing,
+                *missing_images(root, markdown, url),
+                *missing_equations(root, markdown),
+            ]
+        )
+    )
